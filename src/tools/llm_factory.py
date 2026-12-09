@@ -6,6 +6,22 @@ from src.tools.token_tracker import tracker
 SUPPORTED_PROVIDERS = ("groq", "mistral", "gemini")
 
 
+def text_of(response) -> str:
+    """Plain text of an LLM reply. Some providers (like Gemini) return content as a list of parts, not a string."""
+    content = getattr(response, "content", response)
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for p in content:
+            if isinstance(p, str):
+                parts.append(p)
+            elif isinstance(p, dict) and p.get("type", "text") == "text":  # skip "thinking" parts
+                parts.append(p.get("text", ""))
+        return "".join(parts)
+    return str(content)
+
+
 def model_for(provider: str, role: str) -> str:
     """Role override (PLANNER_MODEL etc.) if set, otherwise the provider's default model."""
     s = get_settings()

@@ -9,7 +9,7 @@ from langchain_core.prompts import ChatPromptTemplate
 from src.agent.models import AgentState, Step, StepResult, StepStatus, StepType
 from src.configs.settings import get_settings
 from src.tools.code_executor import CodeExecutor, ExecutionResult
-from src.tools.llm_factory import build_llm
+from src.tools.llm_factory import build_llm, text_of
 
 logger = logging.getLogger(__name__)
 
@@ -364,7 +364,7 @@ class Executor:
         )
 
         # Strip markdown code fences if present
-        code = response.content
+        code = text_of(response)
         code = re.sub(r"^```python\n?|^```\n?|\n?```$", "", code, flags=re.MULTILINE).strip()
         return code
 
@@ -377,7 +377,7 @@ class Executor:
                 data_info=data_info,
             )
         )
-        fixed = response.content
+        fixed = text_of(response)
         fixed = re.sub(r"^```python\n?|^```\n?|\n?```$", "", fixed, flags=re.MULTILINE).strip()
         return fixed if fixed else None
 
@@ -403,7 +403,7 @@ class Executor:
         )
 
         return self._parse_json_response(
-            response.content,
+            text_of(response),
             {
                 "interpretation": output_text,
                 "key_findings": [],
@@ -437,9 +437,9 @@ class Executor:
         )
 
         data = self._parse_json_response(
-            response.content,
+            text_of(response),
             {
-                "output": response.content,
+                "output": text_of(response),
                 "key_findings": [],
                 "confidence_score": 0.7,
             },

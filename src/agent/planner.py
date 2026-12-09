@@ -7,7 +7,7 @@ from langchain_core.prompts import ChatPromptTemplate
 
 from src.agent.models import AgentState, DataContext, Plan, Step, StepStatus, StepType
 from src.configs.settings import get_settings
-from src.tools.llm_factory import build_llm
+from src.tools.llm_factory import build_llm, text_of
 
 logger = logging.getLogger(__name__)
 
@@ -120,7 +120,7 @@ class Planner:
 
         response = self.llm.invoke(self.initial_prompt.format_messages(goal=goal, data_context=data_desc))
 
-        plan = self._parse_plan_response(response.content, goal)
+        plan = self._parse_plan_response(text_of(response), goal)
         plan_len = len(plan.steps)
         estimated_complexity = plan.estimated_complexity
         requires_clarification = plan.requires_clarification
@@ -157,7 +157,7 @@ class Planner:
             )
         )
 
-        revised_plan = self._parse_plan_response(response.content, state.goal)
+        revised_plan = self._parse_plan_response(text_of(response), state.goal)
         logger.info(f"Revised plan: {len(revised_plan.steps)} remaining steps")
         return revised_plan
 

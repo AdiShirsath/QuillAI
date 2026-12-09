@@ -8,7 +8,7 @@ from typing import List, Optional
 
 from src.agent.models import AgentState, FinalReport, StepStatus
 from src.configs.settings import get_settings
-from src.tools.llm_factory import build_llm
+from src.tools.llm_factory import build_llm, text_of
 
 logger = logging.getLogger(__name__)
 
@@ -203,7 +203,7 @@ Respond with ONLY a single integer (1-5):"""
 
         try:
             response = self.judge_llm.invoke(prompt)
-            score = int(re.search(r"\d", response.content).group())
+            score = int(re.search(r"\d", text_of(response)).group())
             return max(1, min(5, score)) / 5  # Normalize to 0-1
         except Exception:
             return 0.5
@@ -234,7 +234,7 @@ Respond with ONLY a single integer (1-5):"""
 
         try:
             response = self.judge_llm.invoke(prompt)
-            score = int(re.search(r"\d", response.content).group())
+            score = int(re.search(r"\d", text_of(response)).group())
             return max(1, min(5, score)) / 5
         except Exception:
             return 0.5
@@ -259,7 +259,7 @@ Respond with ONLY a decimal between 0 and 1:"""
 
         try:
             response = self.judge_llm.invoke(prompt)
-            score = float(re.search(r"0?\.\d+|[01]", response.content).group())
+            score = float(re.search(r"0?\.\d+|[01]", text_of(response)).group())
             return max(0.0, min(1.0, score))
         except Exception:
             return 0.5
@@ -282,7 +282,7 @@ LIST:
 Answer YES or NO:"""
             try:
                 response = self.judge_llm.invoke(prompt)
-                if "yes" in response.content.lower():
+                if "yes" in text_of(response).lower():
                     covered += 1
             except Exception:
                 pass
