@@ -298,7 +298,9 @@ def _build_judge_llm():
 @retry(stop=stop_after_attempt(2), wait=wait_exponential(multiplier=1, min=1, max=4), reraise=True)
 def _invoke_judge(llm, code: str) -> str:
     response = llm.invoke([("system", JUDGE_SYSTEM), ("human", f"<code>\n{code[:6000]}\n</code>")])
-    return getattr(response, "content", str(response))
+    from src.tools.llm_factory import text_of
+
+    return text_of(response)
 
 
 def llm_judge(code: str, llm=None) -> PolicyResult:

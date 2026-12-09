@@ -75,3 +75,25 @@ def test_role_override_beats_provider_default(env):
     from src.tools.llm_factory import active_model_name
 
     assert active_model_name() == "mistral:mistral-large-latest/mistral-small-latest"
+
+
+def test_text_of_handles_string_and_list_content():
+    import types
+
+    from src.tools.llm_factory import text_of
+
+    assert text_of(types.SimpleNamespace(content="hi")) == "hi"
+    parts = [{"type": "thinking", "thinking": "hmm"}, {"type": "text", "text": "a"}, "b", {"type": "text", "text": "c"}]
+    assert text_of(types.SimpleNamespace(content=parts)) == "abc"
+    assert text_of(types.SimpleNamespace(content=[])) == ""
+
+
+async def test_agent_works_when_llm_returns_list_content(make_agent, df):
+    """Gemini returns reply content as a list of parts; the agent must not crash on it."""
+    import types
+
+    agent = make_agent()
+    real_invoke = agent._fake.invoke
+    agent._fake.invoke = lambda m: types.SimpleNamespace(content=[{"type": "text", "text": real_invoke(m).content}])
+    report = await agent.run(goal="Describe x please", dataframe=df)
+    assert report.steps_taken >= 2
