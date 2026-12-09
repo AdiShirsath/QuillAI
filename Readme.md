@@ -23,18 +23,24 @@ Before executing anything, creates a structured plan: ordered steps with explici
 
 ### Self-correction loop
 ```
-Write code → Execute in sandbox → [Error?] → Fix code → Retry (×3)
+Write code → Execute in sandbox → [Error?] → Fix code → Retry (up to MAX_RETRIES_PER_STEP)
                     ↓ [Success]
               Interpret output → Update state
 ```
-Every code failure feeds the full error message and data schema back to Llama3.1 to generate a fix. Self-corrections are tracked as an evaluation metric. The most common fix: `KeyError` on column names where the LLM writes `df['MonthlyCharges']` but the column is `df['monthly_charges']`.
+Every code failure feeds the full error message and data schema back to the LLM to generate a fix (`MAX_RETRIES_PER_STEP`, default 2). Self-corrections are tracked as an evaluation metric. The most common fix: `KeyError` on column names where the LLM writes `df['MonthlyCharges']` but the column is `df['monthly_charges']`.
 
-### Sandboxed code execution
-AST-level static analysis before any execution — blocks dangerous imports (`os`, `subprocess`, `socket`, `pickle`) before a single line runs. SIGALRM timeout kills runaway code. Captures stdout, matplotlib figures (base64 PNG), and DataFrames automatically.
+### Sandboxed code execution + guardrails
+- **Static policy (always on):** AST analysis before any execution blocks dangerous imports and calls (`os`, `subprocess`, `socket`, `pickle`, file/env/network access, introspection). Imports are stripped, so generated code only sees pre-injected names (pandas, numpy, sklearn, scipy, matplotlib, seaborn).
+- **Guarded builtins + timeout:** SIGALRM kills runaway code (a trace-based deadline is used off the main thread). Captures stdout, matplotlib figures (base64 PNG) and DataFrames.
+- **Optional LLM layer:** `ENABLE_NEMO_GUARDRAILS=true` adds a [NeMo Guardrails](https://github.com/NVIDIA/NeMo-Guardrails) `self check input` rail (config in `src/tools/guardrails_config/`), or `ENABLE_LLM_GUARDRAIL=true` for a plain LLM judge. These can only add blocks and fail closed; the static policy stays authoritative.
+- **Audit log:** every guardrail decision is appended to `data/audit/audit_log.jsonl`.
+
+### Multi-provider LLM (free tiers)
+Switch with one line in `.env`: `LLM_PROVIDER=groq | mistral | gemini`. Each provider has a default model (`GROQ_MODEL`, `MISTRAL_MODEL`, `GEMINI_MODEL`); `PLANNER_MODEL` / `EXECUTOR_MODEL` / `EVALUATOR_MODEL` are optional per-role overrides. Calls retry on 429s, and token usage is tracked per run.
 
 ### Two-tier memory
-- **Working memory (Redis):** per-task scratchpad — findings, step outputs, retry counters. TTL 2 hours, auto-cleaned.
-- **Episodic memory (ChromaDB):** persists across tasks — successful code patterns, error resolutions, past task summaries. Queried at task start to inject relevant past experience.
+- **Working memory (Redis):** per-task scratchpad — findings, step outputs, retry counters. TTL 2 hours, auto-cleaned. Falls back to in-memory if Redis is unavailable.
+- **Episodic memory (ChromaDB):** optional (`ENABLE_EPISODIC_MEMORY`, default on); persists across tasks — successful code patterns, error resolutions, past task summaries. Queried at task start to inject relevant past experience.
 
 ### Adaptive replanning
 After each step the agent checks: ≥2 consecutive failures, or confidence < 0.3? If either is true, the Planner is called again with the current state and a revised plan is created for the remaining steps.
@@ -46,7 +52,7 @@ Every agent event is broadcast live. Clients see the plan appear, each step star
 
 ## Evaluation Results
 
-Evaluated across **4 datasets · 32 tasks** on March 20, 2026.
+Evaluated across **4 datasets · 32 tasks** on March 20, 2026 (Groq Llama models, before the multi-provider and guardrail changes).
 
 | Metric | Result |
 |---|---|
@@ -75,14 +81,15 @@ Evaluated across **4 datasets · 32 tasks** on March 20, 2026.
 
 | Layer | Technology                      |
 |---|---------------------------------|
-| LLM | Groq llama-3.1-8b-instant / llama-3.3-70b-versatile            |
+| LLM | Groq (default `openai/gpt-oss-20b`), Mistral (`ministral-3b-2512`), Gemini (`gemini-3.5-flash-lite`), selectable via `LLM_PROVIDER` |
 | Agent framework | LangChain                       |
 | Vector memory | ChromaDB                        |
 | Working memory | Redis 7                         |
-| Code execution | RestrictedPython + AST sandbox  |
+| Code execution | AST static policy + guarded-builtins sandbox |
+| Guardrails | AST policy, optional NeMo Guardrails, JSONL audit log |
 | API | FastAPI + WebSocket             |
 | Evaluation | Custom LLM-as-judge (7 metrics) |
-| Goal suggester | Groq free API (llama-3.1-70b)   |
+| Goal suggester | `test_data/goal_suggester.py` (Groq free API) |
 
 ---
 
@@ -90,21 +97,21 @@ Evaluated across **4 datasets · 32 tasks** on March 20, 2026.
 
 ```bash
 # 1. Clone and install
-git clone https://github.com/yourusername/QuillAI
-cd QuillAI
+git clone https://github.com/AdiShirsath/quillai
+cd quillai
 
 conda create -n auto_agent python=3.11
 conda activate auto_agent
 
 pip install -r requirements.txt
+pip install -e .          # installs `src` as a package (pyproject.toml)
 
 # 2. Configure
 cp .env.example .env
-# Add Groq Api Key to .env
+# Set LLM_PROVIDER (groq | mistral | gemini) and the matching API key in .env
 
-# 3. Start Redis
+# 3. Start Redis (optional: falls back to in-memory if unavailable)
 brew services start redis
-# Verify it's running
 redis-cli ping
 
 # 4. Start API server
@@ -113,15 +120,18 @@ uvicorn src.server.main:app --reload --reload-dir src --log-level info
 # 5. Run demo (generates synthetic data automatically)
 python demo.py
 
-
+# 6. Run the tests (no API key needed; the LLM is faked)
+pytest -q
 ```
 
 ---
 
 ## Services:
 
-- Hit each endpoint = API + docs: `http://localhost:8000/docs`
-- Just uploade file and goal automatic hits all endpoints =Dashboard: `http://localhost:8000/dashboard`
+- Landing page: `http://localhost:8000/`
+- API docs (hit each endpoint): `http://localhost:8000/docs`
+- Dashboard (upload a file + goal, runs the whole flow): `http://localhost:8000/dashboard`
+- WebSocket tester: `http://localhost:8000/ws-test`
 
 ---
 
@@ -129,17 +139,29 @@ python demo.py
 ---
 * For detailed usage of endpoints checkout [API.md](docs/API.md)
 
+## Limits & config
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `MAX_CONCURRENT_TASKS` | 2 | Extra analyses get `429 Server is busy` |
+| `MAX_UPLOAD_MB` | 10 | Larger uploads get `413` |
+| `MAX_RETRIES_PER_STEP` | 2 | Self-correction attempts per step |
+| `ENABLE_EPISODIC_MEMORY` | true | Turn off to skip ChromaDB (saves RAM) |
+| `ENABLE_NEMO_GUARDRAILS` / `ENABLE_LLM_GUARDRAIL` | false | Optional LLM guardrail layer |
+
+See `.env.example` for every variable. Free tiers are rate-limited (Groq `gpt-oss-20b` allows ~8,000 tokens/min), and a typical analysis uses roughly 15–19k tokens, so expect some 429 retries.
+
 ## Quick reference
 
 | Method | Endpoint | What it does |
 |---|---|---|
-| `GET` | `/health` | Check server + Redis status |
+| `GET` | `/health` | Server, Redis, active model and running-analyses status |
 | `POST` | `/upload` | Upload a data file → get `file_key` |
 | `POST` | `/analyze` | Start analysis → get `task_id` (async) |
 | `GET` | `/task/{task_id}` | Check status or get final result |
 | `WS` | `/ws/{task_id}` | Stream live agent events |
 | `POST` | `/analyze/sync` | Run analysis and wait for result |
-| `GET` | `/memory/stats` | Inspect Redis + ChromaDB memory |
+| `GET` | `/memory/stats` | Inspect ChromaDB episodic memory |
 
 ---
 
@@ -157,10 +179,8 @@ python demo.py
 # Download Telco churn (no Kaggle login needed)
 curl -L "https://raw.githubusercontent.com/IBM/telco-customer-churn-on-icp4d/master/data/Telco-Customer-Churn.csv" \
      -o data/telco_churn.csv
-
-# Run analysis
-python run_analysis.py data/telco_churn.csv "Find the top 3 factors driving churn"
 ```
+Then upload it on the dashboard (`/dashboard`), or run the batch script in `test_data/test_with_datasets.py`. `test_data/smoke_test.py` is an end-to-end check against a running server (`BASE_URL=... python test_data/smoke_test.py`).
 
 ---
 
@@ -181,10 +201,11 @@ python run_analysis.py data/telco_churn.csv "Find the top 3 factors driving chur
 Run evaluation on your own test set:
 
 ```python
-from src.evaluation.agent_evaluator import AgentEvaluator, EvalSample
+from src.tools.agent_evaluator import AgentEvaluator
 
 evaluator = AgentEvaluator(run_name="my_run")
-metrics = evaluator.evaluate(samples, use_ragas=False)
+result = evaluator.evaluate_task(report, state)   # one run
+# evaluator.evaluate_batch(...) for a set of runs
 ```
 
 ---
@@ -192,5 +213,5 @@ metrics = evaluator.evaluate(samples, use_ragas=False)
 ## Requirements
 
 - Python 3.11
-- Redis
-- Groq API key for goal suggester (free at console.groq.com)
+- Redis (optional; in-memory fallback)
+- One free API key: Groq (console.groq.com), Mistral (console.mistral.ai) or Gemini (aistudio.google.com)
